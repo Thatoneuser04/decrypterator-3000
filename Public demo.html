@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RPG Maker MZ Decrypter Utility</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/spark-md5/3.0.2/spark-md5.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #121212; color: #e0e0e0; padding: 30px; display: flex; justify-content: center; }
+        .container { background: #1e1e1e; border: 2px solid #3498db; border-radius: 10px; padding: 30px; max-width: 600px; width: 100%; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
+        h2 { text-align: center; color: #3498db; margin-top: 0; }
+        .step { background: #2a2a2a; padding: 15px; border-radius: 8px; margin-bottom: 20px; border-left: 4px solid #3498db; }
+        .step h3 { margin: 0 0 10px 0; font-size: 16px; color: #fff; }
+        input[type="file"] { display: block; width: 100%; margin-top: 10px; color: #aaa; cursor: pointer; }
+        #log { background: #000; color: #2ecc71; padding: 15px; height: 150px; overflow-y: auto; font-family: 'Consolas', monospace; font-size: 13px; border-radius: 5px; margin-bottom: 20px; border: 1px solid #444; }
+        .btn { display: block; width: 100%; padding: 15px; background: #27ae60; color: white; border: none; border-radius: 5px; font-size: 16px; font-weight: bold; cursor: pointer; transition: background 0.2s; text-align: center; text-decoration: none; box-sizing: border-box; }
+        .btn:hover { background: #219150; }
+        .btn:disabled { background: #555; color: #888; cursor: not-allowed; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>MZ Asset Recovery Tool</h2>
+    
+    <div class="step">
+        <h3>Step 1: Upload System.json</h3>
+        <p style="font-size: 13px; color: #aaa; margin: 0;">Locate this file in your project's <code>data/</code> folder to extract the encryption key.</p>
+        <input type="file" id="jsonInput" accept=".json">
+    </div>
+
+    <div class="step">
+        <h3>Step 2: Upload Encrypted Images</h3>
+        <p style="font-size: 13px; color: #aaa; margin: 0;">Select one or multiple <code>.png_</code> files.</p>
+        <input type="file" id="imageInput" multiple accept=".png_">
+    </div>
+
+    <div id="log">Waiting for System.json...<br></div>
+
+    <button id="processBtn" class="btn" disabled>Decrypt & Download ZIP</button>
+</div>
+
+<script>
+    const logArea = document.getElementById('log');
+    const jsonInput = document.getElementById('jsonInput');
+    const imageInput = document.getElementById('imageInput');
+    const processBtn = document.getElementById('processBtn');
+    
+    let encryptionKey = "";
+
+    function log(msg, color="#2ecc71") { 
+        logArea.innerHTML += `<span style="color:${color}">${msg}</span><br>`; 
+        logArea.scrollTop = logArea.scrollHeight; 
+    }
+
+    // Step 1: Read JSON and extract key
+    jsonInput.addEventListener('change', async (e) => {
+        if (!e.target.files.length) return;
+        const file = e.target.files[0];
+        
+        try {
+            const text = await file.text();
+            const data = JSON.parse(text);
+            
+            if (data.encryptionKey) {
+                encryptionKey = data.encryptionKey;
+                log(`✓ Found Encryption Key: ${encryptionKey}`);
+                checkReadyState();
+            } else {
+                log("✗ Error: No 'encryptionKey' found in this JSON file.", "#e74c3c");
+            }
+        } catch (err) {
+            log("✗ Error: Could not parse JSON file.", "#e74c3c");
+        }
+    });
+
+    // Step 2: Listen for image uploads
+    imageInput.addEventListener('change', () => {
+        if (imageInput.files.length > 0) {
+            log(`✓ Loaded ${imageInput.files.length} file(s) for decryption.`);
+            checkReadyState();
+        }
+    });
+
+    // Enable button only if we have both the key and the files
+    function checkReadyState() {
+        if (encryptionKey !== "" && imageInput.files.length > 0) {
+            processBtn.disabled = false;
+            log("System Ready. Click the button to process files.");
+        }
+    }
+
+    // Process and ZIP
+    processBtn.addEventListener('click', async () => {
+        if (!encryptionKey || imageInput.files.length === 0) return;
+        
+        processBtn.disabled = true;
+        processBtn.innerText = "Processing...";
+        
+        const zip = new JSZip();
+        const folder = zip.folder("Decrypted_Assets");
+        let successCount = 0;
+
+        // Generate the 32-byte true key
+        let hash = SparkMD5.hash(encryptionKey); 
+        let pairs = hash.match(/.{2}/g); 
+        let initialLength = pairs.length;
+        for (let i = initialLength - 1; i >= 0; i--) {
+            pairs.push(pairs[i]); // The magic 32-byte mirror loop
+        }
+        let trueKey = pairs.map(x => parseInt(x, 16));
+
+        log("--------------------------------");
+        log("Starting Decryption Process...");
+
+        // Process each file
+        for (let file of imageInput.files) {
+            try {
+                let buffer = await file.arrayBuffer();
+                let source = new Uint8Array(buffer);
+                
+                // Skip the 32-byte "ART ENCRYPTER" header
+                let body = source.slice(32);
+                
+                // XOR the first 32 bytes of the image data
+                for (let i = 0; i < 32; i++) {
+                    body[i] = body[i] ^ trueKey[i];
+                }
+                
+                // Add the decrypted file to the ZIP folder, fixing the extension
+                let cleanName = file.name.replace('.png_', '.png');
+                folder.file(cleanName, body);
+                successCount++;
+                
+            } catch (err) {
+                log(`✗ Failed to decrypt ${file.name}`, "#e74c3c");
+            }
+        }
+
+        log(`Process complete. Successfully decrypted ${successCount}/${imageInput.files.length} files.`);
+        log("Generating ZIP archive... please wait.");
+
+        // Generate and download the ZIP
+        zip.generateAsync({type:"blob"}).then(function(content) {
+            const url = URL.createObjectURL(content);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = "Decrypted_MZ_Assets.zip";
+            a.click();
+            URL.revokeObjectURL(url);
+            
+            log("✓ ZIP file downloaded successfully!");
+            processBtn.innerText = "Decrypt & Download ZIP";
+            processBtn.disabled = false;
+        });
+    });
+</script>
+
+</body>
+</html>
