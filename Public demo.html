@@ -84,7 +84,7 @@
         }
     });
 
-    // Enable button only if we have both the key and the files
+    // Enable button only if the user followed steps
     function checkReadyState() {
         if (encryptionKey !== "" && imageInput.files.length > 0) {
             processBtn.disabled = false;
@@ -108,7 +108,7 @@
         let pairs = hash.match(/.{2}/g); 
         let initialLength = pairs.length;
         for (let i = initialLength - 1; i >= 0; i--) {
-            pairs.push(pairs[i]); // The magic 32-byte mirror loop
+            pairs.push(pairs[i]);
         }
         let trueKey = pairs.map(x => parseInt(x, 16));
 
